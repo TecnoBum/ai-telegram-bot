@@ -289,6 +289,12 @@ export async function saveBlogPosts(posts) {
   await kvSetJson(BLOG_POSTS_KEY, clean);
   return clean;
 }
+export async function deleteBlogPost(id) {
+  const posts = await getBlogPosts();
+  const next = posts.filter((p) => p.id !== id);
+  if (next.length !== posts.length) await saveBlogPosts(next);
+  return next.length !== posts.length;
+}
 export async function upsertBlogPost(post) {
   if (!post) return null;
   const posts = await getBlogPosts();
@@ -366,7 +372,8 @@ function scrapeParsePage(htmlStr) {
         };
       }
       if (stripTags(text).trim() === "Channel created") continue;
-      if (stripTags(text).trim().startsWith("/") && !/^\/(carrusel|quitarcarrusel|borrarcarrusel)\b/i.test(stripTags(text).trim())) continue; // comando /aviso|/modal: no es un post
+      // Los comandos (/aviso, /modal, /carrusel...) NO se filtran aquí: los procesa
+      // el refresco y así también se sabe si el mensaje del comando fue borrado.
       if (!text && !media.length && !poll) continue;
       posts.push({ id, date, text, media, poll, views: null, source: "scrape" });
     } catch {
@@ -411,9 +418,12 @@ export async function refreshBlogbum() {
   const byId = new Map(posts.map((p) => [p.id, p]));
   let added = 0;
   let updated = 0;
+  let deleted = 0;
   for (const sp of scraped) {
     const cmd = parseBlogCommand(stripTags(sp.text || ""));
     if (cmd) {
+      // Un post editado para convertirse en comando deja de ser post.
+      byId.delete(sp.id);
       if (cmd.kind === "clear") await clearBlogAlert();
       else if (cmd.kind === "clear_carousel") await clearBlogCarousel();
       else if (cmd.kind === "carousel") {
@@ -428,18 +438,34 @@ export async function refreshBlogbum() {
       byId.set(sp.id, sp);
       added++;
     } else {
-      // El respaldo refresca sobre todo los resultados de encuestas.
+      // El respaldo refresca ediciones: texto, media y resultados de encuestas.
       const next = { ...prev };
+      if (sp.text && sp.text !== prev.text) { next.text = sp.text; updated++; }
+      if (sp.media.length && JSON.stringify(sp.media) !== JSON.stringify(prev.media)) { next.media = sp.media; updated++; }
       if (sp.poll && (!prev.poll || JSON.stringify(prev.poll.options) !== JSON.stringify(sp.poll.options))) {
         next.poll = sp.poll;
         updated++;
       }
-      if ((!prev.text || prev.source === "scrape") && sp.text) next.text = sp.text;
-      if (!prev.media.length && sp.media.length) next.media = sp.media;
       byId.set(sp.id, next);
     }
   }
+  // Borrados: Telegram no avisa al bot cuando se borra un post, así que se detecta
+  // por comparación: lo guardado que cae dentro del rango que cubre el scrape y ya
+  // no aparece en el canal, se borró. Fuera de ese rango no se toca nada.
+  const scrapedIds = new Set(scraped.map((s) => s.id));
+  if (scrapedIds.size) {
+    const minId = Math.min(...scrapedIds);
+    const maxId = Math.max(...scrapedIds);
+    for (const id of [...byId.keys()]) {
+      if (id >= minId && id <= maxId && !scrapedIds.has(id)) { byId.delete(id); deleted++; }
+    }
+    const car = await getBlogCarousel();
+    const keptCar = car.filter((s) => !(s.id >= minId && s.id <= maxId && !scrapedIds.has(s.id)));
+    if (keptCar.length !== car.length) await saveBlogCarousel(keptCar);
+    const alert = await getBlogAlert();
+    if (alert && alert.id >= minId && alert.id <= maxId && !scrapedIds.has(alert.id)) await clearBlogAlert();
+  }
   const saved = await saveBlogPosts([...byId.values()]);
   await kvSetRaw(BLOG_REFRESH_KEY, String(now));
-  return { ok: true, cached: false, added, updated, total: saved.length };
+  return { ok: true, cached: false, added, updated, deleted, total: saved.length };
 }

@@ -28,6 +28,7 @@ import {
   parseBlogCommand,
   saveBlogAlert,
   clearBlogAlert,
+  deleteBlogPost,
   addBlogCarouselSlide,
   clearBlogCarousel,
   upsertBlogPost,
@@ -1138,6 +1139,8 @@ async function handleChannelPost(post) {
   // Comandos del canal: aviso/modal, NO salen como publicaciones.
   const cmd = parseBlogCommand(post.text || post.caption || "");
   if (cmd) {
+    // Si este mensaje antes era un post (lo editaron a comando), se borra del feed.
+    await deleteBlogPost(post.message_id);
     if (cmd.kind === "clear") await clearBlogAlert();
     else if (cmd.kind === "clear_carousel") await clearBlogCarousel();
     else if (cmd.kind === "carousel") {
@@ -1182,6 +1185,7 @@ export default async function handler(req, res) {
   try {
     if (update.message) await handleMessage(update.message);
     if (update.channel_post) await handleChannelPost(update.channel_post);
+    if (update.edited_channel_post) await handleChannelPost(update.edited_channel_post);
   } catch (e) {
     console.error("handler error", String(e).slice(0, 300));
   }
