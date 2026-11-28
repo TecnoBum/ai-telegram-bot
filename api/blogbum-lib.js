@@ -254,6 +254,7 @@ export async function saveBlogPosts(posts) {
   const clean = [...posts]
     .filter((p) => p && typeof p.id === "number")
     .filter((p) => String((p.text || "").replace(/<[^>]+>/g, "")).trim() !== "Channel created")
+    .filter((p) => !String((p.text || "").replace(/<[^>]+>/g, "")).trim().startsWith("/"))
     .sort((a, b) => a.date - b.date || a.id - b.id) // mismo orden del canal: más viejo primero, más nuevo al final
     .slice(0, BLOG_MAX_POSTS);
   await kvSetJson(BLOG_POSTS_KEY, clean);
@@ -336,6 +337,7 @@ function scrapeParsePage(htmlStr) {
         };
       }
       if (stripTags(text).trim() === "Channel created") continue;
+      if (stripTags(text).trim().startsWith("/")) continue; // comando /aviso|/modal: no es un post
       if (!text && !media.length && !poll) continue;
       posts.push({ id, date, text, media, poll, views: null, source: "scrape" });
     } catch {
@@ -381,7 +383,7 @@ export async function refreshBlogbum() {
   let added = 0;
   let updated = 0;
   for (const sp of scraped) {
-    const cmd = parseBlogCommand(sp.text || "");
+    const cmd = parseBlogCommand(stripTags(sp.text || ""));
     if (cmd) {
       if (cmd.kind === "clear") await clearBlogAlert();
       else await saveBlogAlert({ id: sp.id, kind: cmd.kind, title: cmd.title, body: cmd.body, date: sp.date || now });
