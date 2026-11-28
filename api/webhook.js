@@ -19,6 +19,16 @@ const TG = TOKEN ? `https://api.telegram.org/bot${TOKEN}/` : "";
 const KV_URL = process.env.KV_REST_API_URL || "";
 const KV_TOKEN = process.env.KV_REST_API_TOKEN || "";
 
+// BlogBum: el bot, como admin del canal, recibe los posts y los guarda para el blog.
+import {
+  BLOG_CHANNEL,
+  BLOG_CHANNEL_ID,
+  BLOG_ADMIN_ID,
+  normalizeChannelPost,
+  upsertBlogPost,
+  refreshBlogbum,
+} from "./blogbum-lib.js";
+
 // ---- Utilidades ----
 async function fetchWithTimeout(url, opts = {}, ms = 50000) {
   const ctrl = new AbortController();
@@ -1088,6 +1098,20 @@ async function handleMessage(msg) {
       await sendMessage(chatId, city ? timeForCity(city) : cubaTime());
       return;
     }
+    if (cmd("/blogbum_actualizar")) {
+      if (String(userId) !== BLOG_ADMIN_ID) {
+        await sendMessage(chatId, "Ese comando es solo para el dueño del blog.");
+        return;
+      }
+      const r = await withTyping(chatId, () => refreshBlogbum());
+      await sendMessage(
+        chatId,
+        r.cached
+          ? `BlogBum ya estaba al día (${r.total} publicaciones).`
+          : `BlogBum actualizado: +${r.added} nuevas, ${r.updated} encuestas refrescadas. Total: ${r.total}.`
+      );
+      return;
+    }
     if (effective.startsWith("/")) {
       await sendMessage(chatId, "No conozco ese comando. Prueba /help.");
       return;
@@ -1100,6 +1124,15 @@ async function handleMessage(msg) {
     console.error("handler error", String(e).slice(0, 300));
     await sendMessage(chatId, `No pude hacerlo ahora mismo: ${String(e.message || e).slice(0, 200)}\n\nPrueba de nuevo o usa /help.`);
   }
+}
+
+// ---- BlogBum: posts del canal -> KV del blog ----
+async function handleChannelPost(post) {
+  const chat = post.chat || {};
+  if (chat.username !== BLOG_CHANNEL && chat.id !== BLOG_CHANNEL_ID) return;
+  const norm = normalizeChannelPost(post);
+  if (!norm) return;
+  await upsertBlogPost(norm);
 }
 
 // ---- Webhook ----
@@ -1129,6 +1162,7 @@ export default async function handler(req, res) {
   }
   try {
     if (update.message) await handleMessage(update.message);
+    if (update.channel_post) await handleChannelPost(update.channel_post);
   } catch (e) {
     console.error("handler error", String(e).slice(0, 300));
   }
