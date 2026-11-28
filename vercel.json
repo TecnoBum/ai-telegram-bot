@@ -1,1 +1,1 @@
-{"$schema":"https://openapi.vercel.sh/vercel.json","functions":{"api/blogbum.js":{"maxDuration":60},"api/webhook.js":{"maxDuration":60}}}
+{"$schema":"https://openapi.vercel.sh/vercel.json","functions":{"api/blogbum.js":{"maxDuration":60},"api/webhook.js":{"maxDuration":60},"api/llamadas.js":{"maxDuration":30}}}
