@@ -28,6 +28,8 @@ import {
   parseBlogCommand,
   saveBlogAlert,
   clearBlogAlert,
+  addBlogCarouselSlide,
+  clearBlogCarousel,
   upsertBlogPost,
   refreshBlogbum,
 } from "./blogbum-lib.js";
@@ -1137,6 +1139,13 @@ async function handleChannelPost(post) {
   const cmd = parseBlogCommand(post.text || post.caption || "");
   if (cmd) {
     if (cmd.kind === "clear") await clearBlogAlert();
+    else if (cmd.kind === "clear_carousel") await clearBlogCarousel();
+    else if (cmd.kind === "carousel") {
+      // /carrusel con foto adjunta: la foto entra al carrusel, NO es un post.
+      const photos = Array.isArray(post.photo) ? post.photo : [];
+      const ph = photos.length ? photos[photos.length - 1] : null;
+      if (ph) await addBlogCarouselSlide({ id: post.message_id, file_id: ph.file_id, title: cmd.title || "", date: post.date || Math.floor(Date.now() / 1000) });
+    }
     else await saveBlogAlert({ id: post.message_id, kind: cmd.kind, title: cmd.title, body: cmd.body, date: post.date || Math.floor(Date.now() / 1000) });
     return;
   }

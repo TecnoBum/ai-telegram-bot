@@ -6,7 +6,7 @@
 //                                     fusiona posts y resultados de encuestas
 //                                     (limitado a 1 vez por minuto).
 
-import { getBlogPosts, refreshBlogbum, getBlogAlert } from "./blogbum-lib.js";
+import { getBlogPosts, refreshBlogbum, getBlogAlert, getBlogCarousel } from "./blogbum-lib.js";
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN || "";
 
@@ -90,8 +90,9 @@ export default async function handler(req, res) {
     }
     const posts = await getBlogPosts();
     const alert = await getBlogAlert();
+    const carousel = await getBlogCarousel();
     res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=60");
-    res.status(200).json({ ok: true, posts, alert: alert || null, updated_at: Math.floor(Date.now() / 1000) });
+    res.status(200).json({ ok: true, posts, alert: alert || null, carousel, updated_at: Math.floor(Date.now() / 1000) });
   } catch (e) {
     console.error("blogbum error", String(e).slice(0, 300));
     res.status(500).json({ ok: false, error: "no pude leer el blog ahora mismo" });

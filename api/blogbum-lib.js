@@ -16,17 +16,23 @@ export const BLOG_ADMIN_ID = "1766470753"; // Johan en Telegram
 export const BLOG_POSTS_KEY = "blogbum:posts";
 export const BLOG_REFRESH_KEY = "blogbum:refresh_at";
 export const BLOG_ALERT_KEY = "blogbum:alert";
+export const BLOG_CAROUSEL_KEY = "blogbum:carousel";
+export const BLOG_CAROUSEL_MAX = 10;
 // Comandos del canal (NO salen como publicaciones):
 //   /aviso Título | Cuerpo        -> notificación (banner) en la app/web
 //   /notificacion Título | Cuerpo -> igual que /aviso
 //   /modal Título | Cuerpo        -> modal grande al abrir la app/web
 //   /quitaraviso                  -> borra el aviso/modal actual
+//   /carrusel Título (con foto)    -> la foto entra al carrusel del inicio, NO es un post
+//   /quitarcarrusel               -> vacía el carrusel
 export function parseBlogCommand(text) {
   const raw = String(text || "").trim();
   if (!raw.startsWith("/")) return null;
   const first = raw.split(/\s+/)[0].toLowerCase().replace(/@\w+$/, "");
   const rest = raw.slice(raw.split(/\s+/)[0].length).trim();
   if (first === "/quitaraviso" || first === "/borraraviso") return { kind: "clear" };
+  if (first === "/quitarcarrusel" || first === "/borrarcarrusel") return { kind: "clear_carousel" };
+  if (first === "/carrusel") return { kind: "carousel", title: rest };
   if (first !== "/aviso" && first !== "/notificacion" && first !== "/alerta" && first !== "/modal") return null;
   if (!rest) return null;
   const parts = rest.split("|").map((s) => s.trim());
@@ -43,6 +49,29 @@ export async function saveBlogAlert(alert) { await kvSetJson(BLOG_ALERT_KEY, ale
 export async function clearBlogAlert() {
   if (KV_URL && KV_TOKEN) await kvCmd(["DEL", BLOG_ALERT_KEY]);
   else memFallback.delete(BLOG_ALERT_KEY);
+}
+// ---- Carrusel del inicio: fotos del canal con /carrusel, máx 10, la más nueva primero ----
+export async function getBlogCarousel() {
+  const c = await kvGetJson(BLOG_CAROUSEL_KEY);
+  return Array.isArray(c) ? c : [];
+}
+export async function saveBlogCarousel(slides) {
+  const clean = [...slides]
+    .filter((s) => s && typeof s.id === "number" && (s.file_id || s.url))
+    .sort((a, b) => (b.date || 0) - (a.date || 0) || b.id - a.id)
+    .slice(0, BLOG_CAROUSEL_MAX);
+  await kvSetJson(BLOG_CAROUSEL_KEY, clean);
+  return clean;
+}
+export async function addBlogCarouselSlide(slide) {
+  if (!slide || typeof slide.id !== "number" || (!slide.file_id && !slide.url)) return null;
+  const cur = await getBlogCarousel();
+  const next = [slide, ...cur.filter((s) => s.id !== slide.id)];
+  return saveBlogCarousel(next);
+}
+export async function clearBlogCarousel() {
+  if (KV_URL && KV_TOKEN) await kvCmd(["DEL", BLOG_CAROUSEL_KEY]);
+  else memFallback.delete(BLOG_CAROUSEL_KEY);
 }
 export const BLOG_MAX_POSTS = 120;
 const REFRESH_MIN_SECONDS = 60;
@@ -337,7 +366,7 @@ function scrapeParsePage(htmlStr) {
         };
       }
       if (stripTags(text).trim() === "Channel created") continue;
-      if (stripTags(text).trim().startsWith("/")) continue; // comando /aviso|/modal: no es un post
+      if (stripTags(text).trim().startsWith("/") && !/^\/(carrusel|quitarcarrusel|borrarcarrusel)\b/i.test(stripTags(text).trim())) continue; // comando /aviso|/modal: no es un post
       if (!text && !media.length && !poll) continue;
       posts.push({ id, date, text, media, poll, views: null, source: "scrape" });
     } catch {
@@ -386,6 +415,11 @@ export async function refreshBlogbum() {
     const cmd = parseBlogCommand(stripTags(sp.text || ""));
     if (cmd) {
       if (cmd.kind === "clear") await clearBlogAlert();
+      else if (cmd.kind === "clear_carousel") await clearBlogCarousel();
+      else if (cmd.kind === "carousel") {
+        const photo = (sp.media || []).find((m) => m.kind === "photo_url" && m.url);
+        if (photo) await addBlogCarouselSlide({ id: sp.id, url: photo.url, title: cmd.title || "", date: sp.date || now });
+      }
       else await saveBlogAlert({ id: sp.id, kind: cmd.kind, title: cmd.title, body: cmd.body, date: sp.date || now });
       continue;
     }
