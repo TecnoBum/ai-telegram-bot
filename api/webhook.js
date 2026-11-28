@@ -25,6 +25,9 @@ import {
   BLOG_CHANNEL_ID,
   BLOG_ADMIN_ID,
   normalizeChannelPost,
+  parseBlogCommand,
+  saveBlogAlert,
+  clearBlogAlert,
   upsertBlogPost,
   refreshBlogbum,
 } from "./blogbum-lib.js";
@@ -1130,6 +1133,13 @@ async function handleMessage(msg) {
 async function handleChannelPost(post) {
   const chat = post.chat || {};
   if (chat.username !== BLOG_CHANNEL && chat.id !== BLOG_CHANNEL_ID) return;
+  // Comandos del canal: aviso/modal, NO salen como publicaciones.
+  const cmd = parseBlogCommand(post.text || post.caption || "");
+  if (cmd) {
+    if (cmd.kind === "clear") await clearBlogAlert();
+    else await saveBlogAlert({ id: post.message_id, kind: cmd.kind, title: cmd.title, body: cmd.body, date: post.date || Math.floor(Date.now() / 1000) });
+    return;
+  }
   const norm = normalizeChannelPost(post);
   if (!norm) return;
   await upsertBlogPost(norm);

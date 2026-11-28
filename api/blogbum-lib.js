@@ -15,6 +15,35 @@ export const BLOG_CHANNEL_ID = -1005930282754;
 export const BLOG_ADMIN_ID = "1766470753"; // Johan en Telegram
 export const BLOG_POSTS_KEY = "blogbum:posts";
 export const BLOG_REFRESH_KEY = "blogbum:refresh_at";
+export const BLOG_ALERT_KEY = "blogbum:alert";
+// Comandos del canal (NO salen como publicaciones):
+//   /aviso Título | Cuerpo        -> notificación (banner) en la app/web
+//   /notificacion Título | Cuerpo -> igual que /aviso
+//   /modal Título | Cuerpo        -> modal grande al abrir la app/web
+//   /quitaraviso                  -> borra el aviso/modal actual
+export function parseBlogCommand(text) {
+  const raw = String(text || "").trim();
+  if (!raw.startsWith("/")) return null;
+  const first = raw.split(/\s+/)[0].toLowerCase().replace(/@\w+$/, "");
+  const rest = raw.slice(raw.split(/\s+/)[0].length).trim();
+  if (first === "/quitaraviso" || first === "/borraraviso") return { kind: "clear" };
+  if (first !== "/aviso" && first !== "/notificacion" && first !== "/alerta" && first !== "/modal") return null;
+  if (!rest) return null;
+  const parts = rest.split("|").map((s) => s.trim());
+  const title = parts.length > 1 ? parts[0] : (first === "/modal" ? "BlogBum" : "Aviso");
+  const body = parts.length > 1 ? parts.slice(1).join(" | ") : parts[0];
+  if (!body) return null;
+  return { kind: first === "/modal" ? "modal" : "aviso", title, body };
+}
+export async function getBlogAlert() {
+  const a = await kvGetJson(BLOG_ALERT_KEY);
+  return a && typeof a === "object" ? a : null;
+}
+export async function saveBlogAlert(alert) { await kvSetJson(BLOG_ALERT_KEY, alert); return alert; }
+export async function clearBlogAlert() {
+  if (KV_URL && KV_TOKEN) await kvCmd(["DEL", BLOG_ALERT_KEY]);
+  else memFallback.delete(BLOG_ALERT_KEY);
+}
 export const BLOG_MAX_POSTS = 120;
 const REFRESH_MIN_SECONDS = 60;
 
@@ -152,6 +181,7 @@ export function normalizeChannelPost(post) {
   if (!post || typeof post.message_id !== "number") return null;
   const text = post.text || post.caption || "";
   if (text.trim() === "Channel created") return null; // mensaje de servicio, no es un post
+  if (parseBlogCommand(text)) return null; // comando: aviso/modal, no es un post
   const entities = post.entities || post.caption_entities || [];
   const media = [];
   const ph = biggestPhoto(post.photo);
@@ -351,6 +381,12 @@ export async function refreshBlogbum() {
   let added = 0;
   let updated = 0;
   for (const sp of scraped) {
+    const cmd = parseBlogCommand(sp.text || "");
+    if (cmd) {
+      if (cmd.kind === "clear") await clearBlogAlert();
+      else await saveBlogAlert({ id: sp.id, kind: cmd.kind, title: cmd.title, body: cmd.body, date: sp.date || now });
+      continue;
+    }
     const prev = byId.get(sp.id);
     if (!prev) {
       byId.set(sp.id, sp);
