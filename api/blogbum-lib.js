@@ -254,7 +254,7 @@ export async function saveBlogPosts(posts) {
   const clean = [...posts]
     .filter((p) => p && typeof p.id === "number")
     .filter((p) => String((p.text || "").replace(/<[^>]+>/g, "")).trim() !== "Channel created")
-    .sort((a, b) => b.date - a.date || b.id - a.id)
+    .sort((a, b) => a.date - b.date || a.id - b.id) // mismo orden del canal: más viejo primero, más nuevo al final
     .slice(0, BLOG_MAX_POSTS);
   await kvSetJson(BLOG_POSTS_KEY, clean);
   return clean;
