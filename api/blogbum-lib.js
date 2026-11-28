@@ -151,6 +151,7 @@ function biggestPhoto(photo) {
 export function normalizeChannelPost(post) {
   if (!post || typeof post.message_id !== "number") return null;
   const text = post.text || post.caption || "";
+  if (text.trim() === "Channel created") return null; // mensaje de servicio, no es un post
   const entities = post.entities || post.caption_entities || [];
   const media = [];
   const ph = biggestPhoto(post.photo);
@@ -222,6 +223,7 @@ export async function getBlogPosts() {
 export async function saveBlogPosts(posts) {
   const clean = [...posts]
     .filter((p) => p && typeof p.id === "number")
+    .filter((p) => String((p.text || "").replace(/<[^>]+>/g, "")).trim() !== "Channel created")
     .sort((a, b) => b.date - a.date || b.id - a.id)
     .slice(0, BLOG_MAX_POSTS);
   await kvSetJson(BLOG_POSTS_KEY, clean);
@@ -303,6 +305,7 @@ function scrapeParsePage(htmlStr) {
           type: "regular",
         };
       }
+      if (stripTags(text).trim() === "Channel created") continue;
       if (!text && !media.length && !poll) continue;
       posts.push({ id, date, text, media, poll, views: null, source: "scrape" });
     } catch {
