@@ -267,6 +267,7 @@ export function normalizeChannelPost(post) {
     id: post.message_id,
     date: post.date || Math.floor(Date.now() / 1000),
     text: entitiesToHtml(text, entities),
+    sections: extractSections(text),
     media,
     poll,
     views: typeof post.views === "number" ? post.views : null,
@@ -302,7 +303,7 @@ export async function upsertBlogPost(post) {
   if (idx >= 0) {
     // El webhook manda el estado fresco: conserva el texto si el nuevo viene vacío.
     const prev = posts[idx];
-    posts[idx] = { ...prev, ...post, text: post.text || prev.text };
+    posts[idx] = { ...prev, ...post, text: post.text || prev.text, sections: post.text ? (post.sections || []) : (prev.sections || []) };
   } else {
     posts.push(post);
   }
@@ -312,6 +313,23 @@ export async function upsertBlogPost(post) {
 // ---- Respaldo: leer la página pública del canal ----
 function stripTags(htmlStr) {
   return String(htmlStr || "").replace(/<[^>]+>/g, "");
+}
+
+// Secciones: los hashtags del post (#Apps, #Tutoriales, #IA...) dicen para qué
+// sección va cada contenido. Máx 3 por post, se conserva como los escribió.
+export function extractSections(plainText) {
+  const found = [];
+  const seen = new Set();
+  const re = /#([\p{L}\d_]{2,30})/gu;
+  let m;
+  const src = stripTags(plainText || "");
+  while ((m = re.exec(src)) && found.length < 3) {
+    const key = m[1].toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push(m[1]);
+  }
+  return found;
 }
 function sanitizeScrapedHtml(htmlStr) {
   // La página ya trae el texto con enlaces/negritas; dejar solo etiquetas seguras.
@@ -375,7 +393,7 @@ function scrapeParsePage(htmlStr) {
       // Los comandos (/aviso, /modal, /carrusel...) NO se filtran aquí: los procesa
       // el refresco y así también se sabe si el mensaje del comando fue borrado.
       if (!text && !media.length && !poll) continue;
-      posts.push({ id, date, text, media, poll, views: null, source: "scrape" });
+      posts.push({ id, date, text, media, poll, views: null, source: "scrape", sections: extractSections(text) });
     } catch {
       // Un post mal formado no frena el resto.
     }
@@ -441,6 +459,7 @@ export async function refreshBlogbum() {
       // El respaldo refresca ediciones: texto, media y resultados de encuestas.
       const next = { ...prev };
       if (sp.text && sp.text !== prev.text) { next.text = sp.text; updated++; }
+      if (JSON.stringify(sp.sections || []) !== JSON.stringify(prev.sections || [])) { next.sections = sp.sections || []; updated++; }
       if (sp.media.length && JSON.stringify(sp.media) !== JSON.stringify(prev.media)) { next.media = sp.media; updated++; }
       if (sp.poll && (!prev.poll || JSON.stringify(prev.poll.options) !== JSON.stringify(sp.poll.options))) {
         next.poll = sp.poll;
