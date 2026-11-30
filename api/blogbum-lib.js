@@ -348,6 +348,15 @@ function sanitizeScrapedHtml(htmlStr) {
   s = s.replace(/<[^>]+>/g, (m) => (/^<\/?(b|strong|i|em|code|pre|a|u|s|br)>$/.test(m) ? m : ""));
   return s;
 }
+function parseViews(raw) {
+  const s = String(raw || "").trim().replace(/[\s,\u00A0\u202F]/g, "");
+  if (!s) return null;
+  const m = /^([\d.]+)([KkMm])?$/.exec(s);
+  if (!m) return null;
+  let n = parseFloat(m[1]);
+  if (m[2]) n *= m[2].toLowerCase() === "k" ? 1000 : 1000000;
+  return Math.round(n);
+}
 function scrapeParsePage(htmlStr) {
   const posts = [];
   const blocks = String(htmlStr || "").split('<div class="tgme_widget_message_wrap');
@@ -389,11 +398,13 @@ function scrapeParsePage(htmlStr) {
           type: "regular",
         };
       }
+      const viewsM = /tgme_widget_message_views">([\d.,\sKkMm]+)</.exec(block);
+      const views = viewsM ? parseViews(viewsM[1]) : null;
       if (stripTags(text).trim() === "Channel created") continue;
       // Los comandos (/aviso, /modal, /carrusel...) NO se filtran aquí: los procesa
       // el refresco y así también se sabe si el mensaje del comando fue borrado.
       if (!text && !media.length && !poll) continue;
-      posts.push({ id, date, text, media, poll, views: null, source: "scrape", sections: extractSections(text) });
+      posts.push({ id, date, text, media, poll, views, source: "scrape", sections: extractSections(text) });
     } catch {
       // Un post mal formado no frena el resto.
     }
@@ -460,6 +471,7 @@ export async function refreshBlogbum() {
       const next = { ...prev };
       if (sp.text && sp.text !== prev.text) { next.text = sp.text; updated++; }
       if (JSON.stringify(sp.sections || []) !== JSON.stringify(prev.sections || [])) { next.sections = sp.sections || []; updated++; }
+      if (typeof sp.views === "number" && sp.views !== prev.views) { next.views = sp.views; updated++; }
       if (sp.media.length && JSON.stringify(sp.media) !== JSON.stringify(prev.media)) { next.media = sp.media; updated++; }
       if (sp.poll && (!prev.poll || JSON.stringify(prev.poll.options) !== JSON.stringify(sp.poll.options))) {
         next.poll = sp.poll;
