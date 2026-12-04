@@ -414,15 +414,22 @@ function scrapeParsePage(htmlStr) {
 export async function scrapeBlogbum() {
   const all = [];
   let url = "https://t.me/s/blogbumcanal";
+  let complete = false;
+  const seenBefore = new Set();
   for (let page = 0; page < 3 && url; page++) {
     try {
-      const r = await fetchWithTimeout(url, { headers: { "User-Agent": "Mozilla/5.0" } }, 10000);
+      // Anti-caché: t.me/s se sirve desde CDN y una copia vieja haría creer
+      // que un post borrado sigue en el canal.
+      const busted = url + (url.includes("?") ? "&" : "?") + "cb=" + Date.now() + "-" + Math.floor(Math.random() * 100000);
+      const r = await fetchWithTimeout(busted, { headers: { "User-Agent": "Mozilla/5.0" } }, 10000);
       if (!r.ok) break;
       const htmlStr = await r.text();
       const found = scrapeParsePage(htmlStr);
       all.push(...found);
       const beforeM = /<link rel="canonical" href="\/s\/blogbumcanal\?before=(\d+)"/.exec(htmlStr);
-      url = beforeM ? `https://t.me/s/blogbumcanal?before=${beforeM[1]}` : null;
+      if (!beforeM) { complete = true; url = null; }
+      else if (seenBefore.has(beforeM[1])) { complete = true; url = null; }
+      else { seenBefore.add(beforeM[1]); url = `https://t.me/s/blogbumcanal?before=${beforeM[1]}`; }
       if (!found.length) break;
     } catch (e) {
       console.error("scrape fallo", String(e).slice(0, 120));
@@ -432,7 +439,9 @@ export async function scrapeBlogbum() {
   // Sin duplicados, por id.
   const byId = new Map();
   for (const p of all) if (!byId.has(p.id)) byId.set(p.id, p);
-  return [...byId.values()];
+  // complete = el scrape caminó hasta el primer post del canal: la lista
+  // cubre TODA la historia y lo que falte está realmente borrado.
+  return { posts: [...byId.values()], complete };
 }
 export async function refreshBlogbum() {
   const lastRaw = await kvGetRaw(BLOG_REFRESH_KEY);
@@ -442,7 +451,7 @@ export async function refreshBlogbum() {
     const posts = await getBlogPosts();
     return { ok: true, cached: true, added: 0, updated: 0, total: posts.length };
   }
-  const scraped = await scrapeBlogbum();
+  const { posts: scraped, complete } = await scrapeBlogbum();
   const posts = await getBlogPosts();
   const byId = new Map(posts.map((p) => [p.id, p]));
   let added = 0;
@@ -481,20 +490,32 @@ export async function refreshBlogbum() {
     }
   }
   // Borrados: Telegram no avisa al bot cuando se borra un post, así que se detecta
-  // por comparación: lo guardado que cae dentro del rango que cubre el scrape y ya
-  // no aparece en el canal, se borró. Fuera de ese rango no se toca nada.
+  // por comparación: lo guardado que ya no aparece en el canal, se borró.
+  // ANTES el rango solo cubría del post más viejo del scrape al más nuevo: un post
+  // borrado más viejo que el scrape (p. ej. la bienvenida, id 2) quedaba fuera del
+  // rango y no se borraba nunca. AHORA, si el scrape cubrió TODA la historia
+  // (complete), cualquier id guardado que falte está borrado, sin importar lo viejo
+  // que sea. Si el scrape quedó incompleto, solo se borra dentro del rango cubierto
+  // para no borrar por error. Un post de menos de 10 minutos nunca se borra por
+  // aquí: t.me/s aún puede no haberlo indexado y el webhook es la fuente de esos.
   const scrapedIds = new Set(scraped.map((s) => s.id));
   if (scrapedIds.size) {
     const minId = Math.min(...scrapedIds);
     const maxId = Math.max(...scrapedIds);
+    const drop = (id) => {
+      if (scrapedIds.has(id)) return false;
+      const p = byId.get(id);
+      if (p && p.date && now - p.date < 600) return false;
+      return complete || (id >= minId && id <= maxId);
+    };
     for (const id of [...byId.keys()]) {
-      if (id >= minId && id <= maxId && !scrapedIds.has(id)) { byId.delete(id); deleted++; }
+      if (drop(id)) { byId.delete(id); deleted++; }
     }
     const car = await getBlogCarousel();
-    const keptCar = car.filter((s) => !(s.id >= minId && s.id <= maxId && !scrapedIds.has(s.id)));
+    const keptCar = car.filter((s) => !drop(s.id));
     if (keptCar.length !== car.length) await saveBlogCarousel(keptCar);
     const alert = await getBlogAlert();
-    if (alert && alert.id >= minId && alert.id <= maxId && !scrapedIds.has(alert.id)) await clearBlogAlert();
+    if (alert && drop(alert.id)) await clearBlogAlert();
   }
   const saved = await saveBlogPosts([...byId.values()]);
   await kvSetRaw(BLOG_REFRESH_KEY, String(now));
